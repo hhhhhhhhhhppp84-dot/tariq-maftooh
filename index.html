@@ -20,7 +20,7 @@ button.on{background:#ffb703;color:#14213d}
 #menu{position:fixed;inset:0;background:linear-gradient(#8ecae6 0 45%,#6a994e 45% 55%,#3d3f46 55%);display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:8px;z-index:5;overflow-y:auto;padding:20px 12px}
 #menu>*{flex:none}
 #menu h1{font-size:32px;color:#14213d;margin:0 0 14px}
-#menu button,#code{width:100%;max-width:240px;min-height:38px;padding:8px;font-size:14px;box-sizing:border-box;border-radius:12px;border:0;text-align:center}
+#menu button,#code,#sec{width:100%;max-width:240px;min-height:38px;padding:8px;font-size:14px;box-sizing:border-box;border-radius:12px;border:0;text-align:center}
 #menu button{background:#ffb703;color:#14213d;box-shadow:0 4px 0 #00000055}
 #msg{background:#14213d;border-radius:8px;padding:4px 10px;font-size:13px}
 #back{position:fixed;left:6px;top:calc(6px + env(safe-area-inset-top,0px));padding:7px 11px}
@@ -68,6 +68,7 @@ button.on{background:#ffb703;color:#14213d}
 <button id="off">لعب أوفلاين</button>
 <button id="make">أونلاين: سوي غرفة</button>
 <input id="code" inputmode="numeric" maxlength="4" placeholder="كود الغرفة" aria-label="كود الغرفة">
+<input id="sec" maxlength="12" placeholder="رمز سري اختياري (يمنع دخول الغرباء)" aria-label="رمز سري للغرفة">
 <button id="join">أونلاين: ادخل بالكود</button>
 <button id="gar">الكراج</button>
 <p id="msg">إذا الأزرار ما تشتغل، افتح اللعبة بمتصفح Chrome أو Safari</p></div>
@@ -244,53 +245,73 @@ $('cam').onclick=()=>{clickSound();camMode=(camMode+1)%3};
 $('dayb').onclick=()=>{clickSound();nightMode=(nightMode+1)%3;$('dayb').textContent=dayIcons[nightMode]};
 $('horn').onclick=hornSound;
 function start(){audio();playing=true;$('menu').style.display='none'}
-function relayRoom(c){
- const topic='tariq-maftooh/v1/room/'+c,subs=new Set(),seen=new Map();
- let ws=null,closed=false,hb=null;
- const emit=()=>{const now=Date.now();for(const [k,o] of seen)if(now-o.at>5000)seen.delete(k);for(const f of subs)f([...seen.values()])};
- const encodeLen=n=>{const out=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;out.push(d)}while(n>0);return out};
- const encStr=s=>{const b=new TextEncoder().encode(s);return[...encodeLen(b.length),...b]};
- const packet=(cmd,body)=>new Uint8Array([cmd,...encodeLen(body.length),...body]);
- const connectPkt=()=>{const id=encStr('tm_'+myId),proto=encStr('MQTT'),body=[...proto,4,2,0,30,0,0,...id];return packet(0x10,body)};
- const subPkt=t=>{const body=[0,1,...encStr(t),0];return packet(0x82,body)};
- const pubPkt=(t,msg)=>{const body=[...encStr(t),...new TextEncoder().encode(msg)];return packet(0x30,body)};
- const parsePub=buf=>{
-  const a=new Uint8Array(buf);if((a[0]&0xf0)!==0x30)return null;
-  let i=1,mul=1,rem=0;
-  while(i<a.length){const d=a[i++];rem+=(d&127)*mul;mul*=128;if(!(d&128))break}
-  const tLen=(a[i]<<8)|a[i+1];i+=2;
-  const payload=new TextDecoder().decode(a.slice(i+tLen,i+rem));
-  try{return JSON.parse(payload)}catch(e){return null}
- };
+const BROKERS=[
+ 'wss://broker.emqx.io:8084/mqtt',
+ 'wss://broker.hivemq.com:8884/mqtt',
+ 'wss://test.mosquitto.org:8081/mqtt'
+];
+let netStatus='';
+function connectBroker(url,topic,subs,seen,myId){
  return new Promise((ok,no)=>{
-  let settled=false;
-  const timer=setTimeout(()=>{if(!settled){settled=true;try{ws&&ws.close()}catch(e){}no(new Error('timeout'))}},10000);
-  ws=new WebSocket('wss://broker.emqx.io:8084/mqtt',['mqtt']);
+  let ws=null,hb=null,closed=false,settled=false,subSent=false;
+  const fail=()=>{if(!settled){settled=true;clearTimeout(timer);clearInterval(hb);try{ws&&ws.close()}catch(e){}no(new Error('fail'))}};
+  const timer=setTimeout(fail,5000);
+  const encodeLen=n=>{const out=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;out.push(d)}while(n>0);return out};
+  const encStr=s=>{const b=new TextEncoder().encode(s);return[...encodeLen(b.length),...b]};
+  const packet=(cmd,body)=>new Uint8Array([cmd,...encodeLen(body.length),...body]);
+  const connectPkt=()=>{const id=encStr('tm_'+myId+'_'+Math.floor(Math.random()*999)),proto=encStr('MQTT'),body=[...proto,4,2,0,30,0,0,...id];return packet(0x10,body)};
+  const subPkt=t=>{const body=[0,1,...encStr(t),0];return packet(0x82,body)};
+  const pubPkt=(t,msg)=>{const body=[...encStr(t),...new TextEncoder().encode(msg)];return packet(0x30,body)};
+  const parsePub=buf=>{
+   const a=new Uint8Array(buf);if((a[0]&0xf0)!==0x30)return null;
+   let i=1,mul=1,rem=0;
+   while(i<a.length){const d=a[i++];rem+=(d&127)*mul;mul*=128;if(!(d&128))break}
+   const tLen=(a[i]<<8)|a[i+1];i+=2;
+   const payload=new TextDecoder().decode(a.slice(i+tLen,i+rem));
+   try{return JSON.parse(payload)}catch(e){return null}
+  };
+  const emit=()=>{const now=Date.now();for(const [k,o] of seen)if(now-o.at>6000)seen.delete(k);for(const f of subs)f([...seen.values()])};
+  try{ws=new WebSocket(url,['mqtt'])}catch(e){return fail()}
   ws.binaryType='arraybuffer';
   ws.onopen=()=>{
-   ws.send(connectPkt());ws.send(subPkt(topic));
-   hb=setInterval(()=>{if(ws.readyState===1)ws.send(new Uint8Array([0xc0,0]))},15000);
-   settled=true;clearTimeout(timer);
-   ok({
-    presence:m=>{if(ws.readyState===1)ws.send(pubPkt(topic,JSON.stringify(m)));emit()},
-    onPeers:f=>{subs.add(f);f([...seen.values()])},
-    leave:()=>{closed=true;clearInterval(hb);try{ws.close()}catch(e){}}
-   });
+   ws.send(connectPkt());
   };
   ws.onmessage=ev=>{
+   const a=new Uint8Array(ev.data);
+   if(!subSent&&(a[0]&0xf0)===0x20){
+    subSent=true;
+    ws.send(subPkt(topic));
+    hb=setInterval(()=>{if(ws.readyState===1)ws.send(new Uint8Array([0xc0,0]))},12000);
+    settled=true;clearTimeout(timer);
+    netStatus='🟢';
+    ok({
+     presence:m=>{if(ws.readyState===1)ws.send(pubPkt(topic,JSON.stringify(m)));emit()},
+     onPeers:f=>{subs.add(f);f([...seen.values()])},
+     leave:()=>{closed=true;clearInterval(hb);try{ws.close()}catch(e){}}
+    });
+    return;
+   }
    const q=parsePub(ev.data);
    if(!q||!q.id||q.id===myId)return;
    seen.set(q.id,{presence:q,at:Date.now()});emit();
   };
-  ws.onerror=()=>{if(!settled){settled=true;clearTimeout(timer);no(new Error('ws'))}};
-  ws.onclose=()=>{clearInterval(hb);if(!closed&&playing)hud.textContent='انقطع الاتصال بالوسيط، جاي نحاول…'};
+  ws.onerror=fail;
+  ws.onclose=()=>{clearInterval(hb);if(!settled)fail();else if(!closed&&playing)netStatus='🔴'};
  });
 }
-async function online(c){
+async function relayRoom(c,sec=''){
+ const cleanSec=String(sec||'').trim().replace(/[^a-zA-Z0-9_-]/g,'');
+ const topic='tariq-maftooh/v2/room/'+c+(cleanSec?'/'+cleanSec:''),subs=new Set(),seen=new Map();
+ for(const url of BROKERS){
+  try{return await connectBroker(url,topic,subs,seen,myId)}catch(e){}
+ }
+ throw new Error('all_brokers_failed');
+}
+async function online(c,sec=''){
  $('msg').textContent='جاي أتصل بالخادم الوسيط…';
  try{
   if(room){try{room.leave()}catch(e){}}
-  room=await relayRoom(c);code=c;
+  room=await relayRoom(c,sec);code=c;
   room.onPeers(list=>{
    const seen=new Set();
    for(const p of list){
@@ -327,8 +348,8 @@ function shop(){
  add('رجوع',()=>{el.style.display='none';pick=ti},false,'wide main');
 }
 $('gar').onclick=()=>{clickSound();shop()};
-$('make').onclick=()=>{clickSound();online(String(Math.floor(1000+Math.random()*9000)))};
-$('join').onclick=()=>{clickSound();const c=$('code').value.trim();/^\d{4}$/.test(c)?online(c):$('msg').textContent='اكتب كود من 4 أرقام بالإنكليزي'};
+$('make').onclick=()=>{clickSound();online(String(Math.floor(1000+Math.random()*9000)),$('sec').value)};
+$('join').onclick=()=>{clickSound();const c=$('code').value.trim();/^\d{4}$/.test(c)?online(c,$('sec').value):$('msg').textContent='اكتب كود من 4 أرقام بالإنكليزي'};
 $('back').onclick=()=>{clickSound();playing=false;if(eg)eg.gain.value=0;if(nitroGain)nitroGain.gain.value=0;if(room){try{room.leave()}catch(e){}room=null}peers.clear();code='';$('menu').style.display='flex'};
 
 function drawMinimap(){
@@ -455,8 +476,8 @@ function loop(now){
    objs.push({cone:1,X:px,Z:pz,y:p?p.y:0})}}
  for(let i=parts.length;i--;){const p=parts[i];p.t-=d;p.vy-=25*d;p.X+=p.vx*d;p.Z+=p.vz*d;p.y=Math.max(0,p.y+p.vy*d);if(p.t<0)parts.splice(i,1);else objs.push(p)}
  if(hp<50&&Math.random()<.3)parts.push({X:x,Z:z,y:2.5,vx:0,vz:0,vy:18,t:.5,c:'#555a'});
- if(room&&now-sent>100){sent=now;try{Promise.resolve(room.presence({id:myId,x:+x.toFixed(1),z:+z.toFixed(1),h:+h.toFixed(2),t:ti,p:mine(ti).p,s:mine(ti).s,ne:mine(ti).ne,li:mine(ti).li,rm:mine(ti).rm,lf:mine(ti).lf,rk:mine(ti).rk})).catch(()=>{})}catch(e){}}
- hud.textContent=Zc.n+'   ❤️ '+Math.round(hp)+'%   🪙 '+save.coins+'   🔥 '+Math.round(nitro)+'%'+(room?'   👥 '+(peers.size+1)+'   الكود: '+code:'');
+ if(room&&now-sent>120){sent=now;try{Promise.resolve(room.presence({id:myId,x:+x.toFixed(1),z:+z.toFixed(1),h:+h.toFixed(2),t:ti,p:mine(ti).p,s:mine(ti).s,ne:mine(ti).ne,li:mine(ti).li,rm:mine(ti).rm,lf:mine(ti).lf,rk:mine(ti).rk})).catch(()=>{})}catch(e){}}
+ hud.textContent=Zc.n+'   ❤️ '+Math.round(hp)+'%   🪙 '+save.coins+'   🔥 '+Math.round(nitro)+'%'+(room?'   '+netStatus+' 👥 '+(peers.size+1)+'   الكود: '+code:'');
  misEl.textContent='مهمة التفحيط: '+driftScore+'/'+missionTarget+' (جائزة '+missionReward+'🪙)';
  objs.sort((a,b)=>Math.hypot(b.X-cx,b.Z-cz)-Math.hypot(a.X-cx,a.Z-cz));
  for(const o of objs){
