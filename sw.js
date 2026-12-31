@@ -1,4 +1,4 @@
-const CACHE_NAME = "tariq-maftooh-v1";
+const CACHE_NAME = "tariq-maftooh-v2";
 const ASSETS = [
   "/tariq-maftooh/",
   "/tariq-maftooh/index.html",
