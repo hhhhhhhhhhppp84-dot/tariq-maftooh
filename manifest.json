@@ -1,0 +1,20 @@
+{
+  "name": "طريق مفتوح",
+  "short_name": "Open Road",
+  "description": "لعبة سيارات أونلاين ثلاثية الأبعاد بعالم مفتوح.",
+  "id": "/tariq-maftooh/",
+  "start_url": "/tariq-maftooh/",
+  "scope": "/tariq-maftooh/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#8ecae6",
+  "theme_color": "#14213d",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3202/3202926.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
