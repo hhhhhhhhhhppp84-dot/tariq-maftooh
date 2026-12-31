@@ -21,8 +21,17 @@ button.on{background:#ffb703;color:#14213d}
 #menu>*{flex:none}
 #menu h1{font-size:32px;color:#14213d;margin:0 0 14px}
 #menu button,#code,#sec{width:100%;max-width:240px;min-height:38px;padding:8px;font-size:14px;box-sizing:border-box;border-radius:12px;border:0;text-align:center}
-#menu button{background:#ffb703;color:#14213d;box-shadow:0 4px 0 #00000055}
-#msg{background:#14213d;border-radius:8px;padding:4px 10px;font-size:13px}
+#menu button{background:#ffb703;color:#14213d;box-shadow:0 4px 0 #00000055;transition:transform .12s,filter .12s}
+#menu button:active{transform:translateY(2px);filter:brightness(.92)}
+#menu #make{background:linear-gradient(135deg,#00b4d8,#48cae4);color:#082032}
+#menu #join{background:linear-gradient(135deg,#80ed99,#57cc99);color:#073b3a}
+#menu #off{background:#ffb703}
+#menu input{width:100%;max-width:240px;min-height:40px;padding:9px 12px;box-sizing:border-box;border:1px solid #ffffff55;border-radius:11px;background:#14213de8;color:white;font:600 14px system-ui;text-align:center;outline:none}
+#menu input:focus{border-color:#00e5ff;box-shadow:0 0 0 2px #00e5ff33}
+#menu input::placeholder{color:#ffffffaa}
+#pubRooms button{background:#33415c!important;border:1px solid #ffffff22!important}
+#msg{background:#14213d;border:1px solid #ffffff22;border-radius:10px;padding:8px 10px;font-size:12px;line-height:1.5;max-width:260px;text-align:center;min-height:18px}
+.online-note{font-size:11px;color:#14213d;background:#ffffffaa;border-radius:8px;padding:5px 9px;max-width:240px;text-align:center}
 #back{position:fixed;left:6px;top:calc(6px + env(safe-area-inset-top,0px));padding:7px 11px}
 #map{position:fixed;left:6px;top:calc(46px + env(safe-area-inset-top,0px));padding:7px 11px}
 #cam{position:fixed;left:6px;top:calc(86px + env(safe-area-inset-top,0px));padding:7px 11px}
@@ -70,6 +79,12 @@ button.on{background:#ffb703;color:#14213d}
 <input id="code" inputmode="numeric" maxlength="4" placeholder="كود الغرفة" aria-label="كود الغرفة">
 <input id="sec" maxlength="12" placeholder="رمز سري اختياري (يمنع دخول الغرباء)" aria-label="رمز سري للغرفة">
 <button id="join">أونلاين: ادخل بالكود</button>
+<div class="online-note">🌐 العب ويا أصدقائك بنفس كود الغرفة والرمز السري</div>
+<div id="pubRooms" style="display:flex;gap:6px;width:100%;max-width:240px;justify-content:center">
+<button data-room="1001" style="flex:1;min-height:34px;padding:4px;font-size:12px;background:#2b3a5c;color:#fff">سيرفر 1</button>
+<button data-room="1002" style="flex:1;min-height:34px;padding:4px;font-size:12px;background:#2b3a5c;color:#fff">سيرفر 2</button>
+<button data-room="1003" style="flex:1;min-height:34px;padding:4px;font-size:12px;background:#2b3a5c;color:#fff">سيرفر 3</button>
+</div>
 <button id="gar">الكراج</button>
 <p id="msg">إذا الأزرار ما تشتغل، افتح اللعبة بمتصفح Chrome أو Safari</p></div>
 <div id="shop"></div>
@@ -208,6 +223,11 @@ function scenery(ax,az){
  for(let a=i-5;a<=i+4;a++)for(let b=j-4;b<=j+4;b++){
   const X=(a+.5)*T,Z=(b+.5)*T,q=hash(a,b);
   const zn=zone(X,Z),h2=hash(b,a);
+  // Keep scenery clear of every road corridor and intersection.
+  // Roads are spaced 160 world units apart and are 16 units wide.
+  const nearRoadX=Math.abs(X-Math.round(X/160)*160)<27;
+  const nearRoadZ=Math.abs(Z-Math.round(Z/160)*160)<27;
+  if(nearRoadX||nearRoadZ)continue;
   if(q<(zn?.12:.55))list.push({X,Z,r:7,q,zn,w:11,h:zn?5+h2*4:8+h2*(Math.hypot(X,Z)<250?34:16)});else if(q<.88)list.push({X,Z,r:1,q,zn});
  }
  return list;
@@ -240,72 +260,45 @@ function renderCarsPanel(){
 $('carsBtn').onclick=()=>{clickSound();renderCarsPanel();$('carsPanel').style.display='flex'};
 $('closeCars').onclick=()=>{clickSound();$('carsPanel').style.display='none'};
 
-$('map').onclick=()=>{clickSound();const n=(zone(x,z)+1)%5,[a,b]=Z_[n].at;x=a+4;z=b+20;h=vx=vz=vy=y=spin=0;ch=0;hp=100};
+$('map').onclick=()=>{clickSound();const n=(zone(x,z)+1)%5,[a,b]=Z_[n].at;x=a+4;z=b+8;h=vx=vz=vy=y=spin=0;ch=0;hp=100};
 $('cam').onclick=()=>{clickSound();camMode=(camMode+1)%3};
 $('dayb').onclick=()=>{clickSound();nightMode=(nightMode+1)%3;$('dayb').textContent=dayIcons[nightMode]};
 $('horn').onclick=hornSound;
 function start(){audio();playing=true;$('menu').style.display='none'}
-const BROKERS=[
- 'wss://broker.emqx.io:8084/mqtt',
- 'wss://broker.hivemq.com:8884/mqtt',
- 'wss://test.mosquitto.org:8081/mqtt'
-];
 let netStatus='';
-function connectBroker(url,topic,subs,seen,myId){
- return new Promise((ok,no)=>{
-  let ws=null,hb=null,closed=false,settled=false,subSent=false;
-  const fail=()=>{if(!settled){settled=true;clearTimeout(timer);clearInterval(hb);try{ws&&ws.close()}catch(e){}no(new Error('fail'))}};
-  const timer=setTimeout(fail,5000);
-  const encodeLen=n=>{const out=[];do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;out.push(d)}while(n>0);return out};
-  const encStr=s=>{const b=new TextEncoder().encode(s);return[...encodeLen(b.length),...b]};
-  const packet=(cmd,body)=>new Uint8Array([cmd,...encodeLen(body.length),...body]);
-  const connectPkt=()=>{const id=encStr('tm_'+myId+'_'+Math.floor(Math.random()*999)),proto=encStr('MQTT'),body=[...proto,4,2,0,30,0,0,...id];return packet(0x10,body)};
-  const subPkt=t=>{const body=[0,1,...encStr(t),0];return packet(0x82,body)};
-  const pubPkt=(t,msg)=>{const body=[...encStr(t),...new TextEncoder().encode(msg)];return packet(0x30,body)};
-  const parsePub=buf=>{
-   const a=new Uint8Array(buf);if((a[0]&0xf0)!==0x30)return null;
-   let i=1,mul=1,rem=0;
-   while(i<a.length){const d=a[i++];rem+=(d&127)*mul;mul*=128;if(!(d&128))break}
-   const tLen=(a[i]<<8)|a[i+1];i+=2;
-   const payload=new TextDecoder().decode(a.slice(i+tLen,i+rem));
-   try{return JSON.parse(payload)}catch(e){return null}
-  };
-  const emit=()=>{const now=Date.now();for(const [k,o] of seen)if(now-o.at>6000)seen.delete(k);for(const f of subs)f([...seen.values()])};
-  try{ws=new WebSocket(url,['mqtt'])}catch(e){return fail()}
-  ws.binaryType='arraybuffer';
-  ws.onopen=()=>{
-   ws.send(connectPkt());
-  };
-  ws.onmessage=ev=>{
-   const a=new Uint8Array(ev.data);
-   if(!subSent&&(a[0]&0xf0)===0x20){
-    subSent=true;
-    ws.send(subPkt(topic));
-    hb=setInterval(()=>{if(ws.readyState===1)ws.send(new Uint8Array([0xc0,0]))},12000);
-    settled=true;clearTimeout(timer);
-    netStatus='🟢';
-    ok({
-     presence:m=>{if(ws.readyState===1)ws.send(pubPkt(topic,JSON.stringify(m)));emit()},
-     onPeers:f=>{subs.add(f);f([...seen.values()])},
-     leave:()=>{closed=true;clearInterval(hb);try{ws.close()}catch(e){}}
-    });
-    return;
-   }
-   const q=parsePub(ev.data);
-   if(!q||!q.id||q.id===myId)return;
-   seen.set(q.id,{presence:q,at:Date.now()});emit();
-  };
-  ws.onerror=fail;
-  ws.onclose=()=>{clearInterval(hb);if(!settled)fail();else if(!closed&&playing)netStatus='🔴'};
- });
+const RELAY_CHANNELS=[
+ 'https://ntfy.sh',
+ 'https://pubsub.pubnub.com'
+];
+function roomChannel(c,sec=''){
+ const cleanSec=String(sec||'').trim().replace(/[^a-zA-Z0-9_-]/g,'').toLowerCase();
+ return 'tariq_maftooh_v8_'+String(c||'').trim()+(cleanSec?'_'+cleanSec:'');
 }
+const loadMq=()=>window.mqtt?Promise.resolve():new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js';e.onload=ok;e.onerror=()=>{e.remove();no(new Error('ما تحمّلت مكتبة الاتصال'))};document.head.append(e)});
 async function relayRoom(c,sec=''){
- const cleanSec=String(sec||'').trim().replace(/[^a-zA-Z0-9_-]/g,'');
- const topic='tariq-maftooh/v2/room/'+c+(cleanSec?'/'+cleanSec:''),subs=new Set(),seen=new Map();
- for(const url of BROKERS){
-  try{return await connectBroker(url,topic,subs,seen,myId)}catch(e){}
- }
- throw new Error('all_brokers_failed');
+ await loadMq();
+ const ch=roomChannel(c,sec),subs=new Set(),seen=new Map();
+ const emit=()=>{const now=Date.now();for(const [k,o] of seen)if(now-o.at>6500)seen.delete(k);for(const f of subs)f([...seen.values()])};
+ // خادمين سوية، حتى إذا واحد محجوب يبقى اللاعبين يشوفون بعض
+ const clients=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'].map(u=>mqtt.connect(u,{connectTimeout:10000,reconnectPeriod:3000}));
+ const status=()=>{netStatus=clients.some(k=>k.connected)?'🟢':'🟡'};
+ const stop=()=>clients.forEach(k=>k.end(true));
+ await new Promise((ok,no)=>{
+  const timer=setTimeout(()=>{stop();no(new Error('الخادم غير متاح'))},15000);
+  for(const k of clients){
+   k.on('connect',()=>k.subscribe(ch,err=>{if(!err){clearTimeout(timer);status();ok()}}));
+   k.on('close',status);k.on('error',()=>{});
+   k.on('message',(t,buf)=>{try{const q=JSON.parse(buf.toString());
+    if(!q||!q.id||q.id===myId||![q.x,q.z,q.h].every(Number.isFinite)||!TYPES[q.t])return;
+    const old=seen.get(q.id);if(old&&old.presence.ts>=q.ts)return;
+    seen.set(q.id,{presence:q,at:Date.now()});emit()}catch(e){}});
+  }
+ });
+ return{
+  presence:m=>{const pkt=JSON.stringify({...m,id:myId,ts:Date.now()});for(const k of clients)if(k.connected)k.publish(ch,pkt);emit()},
+  onPeers:f=>{subs.add(f);f([...seen.values()])},
+  leave:()=>{stop();seen.clear()}
+ };
 }
 async function online(c,sec=''){
  $('msg').textContent='جاي أتصل بالخادم الوسيط…';
@@ -322,10 +315,10 @@ async function online(c,sec=''){
    }
    for(const k of peers.keys())if(!seen.has(k))peers.delete(k);
   });
-  $('msg').textContent='';start();
+  if(location.protocol==='content:'||location.protocol==='file:'){$('msg').textContent='افتح اللعبة من رابط مستضاف (مثل GitHub Pages) حتى يشتغل الأونلاين';}else{$('msg').textContent='✅ دخلت الغرفة '+c+' — لازم أصدقاؤك يستخدمون نفس الكود ونفس كلمة السر.';}start();
  }catch(e){
   room=null;
-  $('msg').textContent='ما گدرت أتصل بالوسيط هسه. جرب مرة ثانية أو بدّل الشبكة.';
+  $('msg').textContent='ما گدرت أتصل بالوسيط ('+(e&&e.message?e.message:'err')+'). جرب مرة ثانية أو بدّل الشبكة.';
  }
 }
 $('off').onclick=()=>{clickSound();start()};$('msg').textContent='';
@@ -350,7 +343,10 @@ function shop(){
 $('gar').onclick=()=>{clickSound();shop()};
 $('make').onclick=()=>{clickSound();online(String(Math.floor(1000+Math.random()*9000)),$('sec').value)};
 $('join').onclick=()=>{clickSound();const c=$('code').value.trim();/^\d{4}$/.test(c)?online(c,$('sec').value):$('msg').textContent='اكتب كود من 4 أرقام بالإنكليزي'};
-$('back').onclick=()=>{clickSound();playing=false;if(eg)eg.gain.value=0;if(nitroGain)nitroGain.gain.value=0;if(room){try{room.leave()}catch(e){}room=null}peers.clear();code='';$('menu').style.display='flex'};
+document.querySelectorAll('#pubRooms button').forEach(b=>{
+ b.onclick=()=>{clickSound();$('code').value=b.dataset.room;$('sec').value='';online(b.dataset.room,'')};
+});
+$('back').onclick=()=>{clickSound();playing=false;if(eg)eg.gain.value=0;if(nitroGain)nitroGain.gain.value=0;if(room){try{room.leave()}catch(e){}room=null}peers.clear();code='';netStatus='';$('msg').textContent='اختار أوفلاين أو أنشئ غرفة جديدة.';$('menu').style.display='flex'};
 
 function drawMinimap(){
  mg.clearRect(0,0,84,84);
@@ -476,7 +472,7 @@ function loop(now){
    objs.push({cone:1,X:px,Z:pz,y:p?p.y:0})}}
  for(let i=parts.length;i--;){const p=parts[i];p.t-=d;p.vy-=25*d;p.X+=p.vx*d;p.Z+=p.vz*d;p.y=Math.max(0,p.y+p.vy*d);if(p.t<0)parts.splice(i,1);else objs.push(p)}
  if(hp<50&&Math.random()<.3)parts.push({X:x,Z:z,y:2.5,vx:0,vz:0,vy:18,t:.5,c:'#555a'});
- if(room&&now-sent>120){sent=now;try{Promise.resolve(room.presence({id:myId,x:+x.toFixed(1),z:+z.toFixed(1),h:+h.toFixed(2),t:ti,p:mine(ti).p,s:mine(ti).s,ne:mine(ti).ne,li:mine(ti).li,rm:mine(ti).rm,lf:mine(ti).lf,rk:mine(ti).rk})).catch(()=>{})}catch(e){}}
+ if(room&&now-sent>100){sent=now;try{Promise.resolve(room.presence({id:myId,x:+x.toFixed(1),z:+z.toFixed(1),h:+h.toFixed(2),t:ti,p:mine(ti).p,s:mine(ti).s,ne:mine(ti).ne,li:mine(ti).li,rm:mine(ti).rm,lf:mine(ti).lf,rk:mine(ti).rk})).catch(()=>{})}catch(e){}}
  hud.textContent=Zc.n+'   ❤️ '+Math.round(hp)+'%   🪙 '+save.coins+'   🔥 '+Math.round(nitro)+'%'+(room?'   '+netStatus+' 👥 '+(peers.size+1)+'   الكود: '+code:'');
  misEl.textContent='مهمة التفحيط: '+driftScore+'/'+missionTarget+' (جائزة '+missionReward+'🪙)';
  objs.sort((a,b)=>Math.hypot(b.X-cx,b.Z-cz)-Math.hypot(a.X-cx,a.Z-cz));
